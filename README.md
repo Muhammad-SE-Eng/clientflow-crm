@@ -1,29 +1,63 @@
 # ClientFlow CRM
 
-ClientFlow gives each business its own contacts, companies, opportunities, lead conversions, tasks and reports. One account can switch between teams. The responsive workspace includes global search, notes, activity, a configurable Kanban board with drag and keyboard controls, CSV exports and role-based settings.
+**[Try the live demo](https://clientflow-crm-nu.vercel.app/?demo=1)** · [Sign in or create a workspace](https://clientflow-crm-nu.vercel.app/) · [Architecture & REST API](ARCHITECTURE.md)
 
-Built with Next.js App Router, React, strict TypeScript, Tailwind, Geist, Lucide, SWR and Recharts. Auth.js credentials, Zod, Prisma and PostgreSQL power the REST handlers. See [architecture and API](ARCHITECTURE.md).
+ClientFlow helps sales teams track a customer from the first enquiry to a closed deal. Each organization has its own contacts, pipeline, follow-up tasks and reports. People who work across teams can switch workspaces with one account.
 
-## Deploy from GitHub with Vercel and Neon
+[![ClientFlow overview showing open pipeline value, won revenue, deals by stage and upcoming tasks](screenshots/overview.png)](https://clientflow-crm-nu.vercel.app/?demo=1)
 
-1. Import the repository into Vercel with the Next.js preset. Select the directory containing package.json as the project root.
-2. Create a Neon PostgreSQL database. In Vercel's Production environment, set `DATABASE_URL` to the pooled URL and `DIRECT_URL` to the direct URL. Keep both private.
-3. Set `NEXTAUTH_SECRET` to a random secret of at least 32 bytes and `NEXTAUTH_URL` to the exact HTTPS origin of the project. Verify the assigned domain after deployment and redeploy if the origin changed.
-4. For a portfolio deployment, use `npm ci` for installation and the following build command to apply migrations before building. Configure separate database credentials for any preview deployments.
+## Explore the demo
+
+The public demo opens **without registration** in a read-only workspace. Its fictional records use a fixed reporting date so the same sales history remains available to every visitor.
+
+1. Open [Contacts](https://clientflow-crm-nu.vercel.app/?demo=1#contacts), search for **Amina Shah** and open her record to see the linked company and opportunity.
+2. Find **Website redesign** in the [sales pipeline](https://clientflow-crm-nu.vercel.app/?demo=1#pipeline). Each column shows the number and total value of deals at that stage.
+3. Open [Reports](https://clientflow-crm-nu.vercel.app/?demo=1#reports). The sample team won four deals and lost two, giving a **66.7% win rate**. Open deals are excluded from that calculation.
+
+### Sales pipeline
+
+[![Six sales stages from New Opportunity to Closed Lost, with values and owners on each deal card](screenshots/pipeline.png)](https://clientflow-crm-nu.vercel.app/?demo=1#pipeline)
+
+| Contact directory | Sales reports |
+| --- | --- |
+| [![Search and filter customer contacts by status and owner](screenshots/contacts.png)](https://clientflow-crm-nu.vercel.app/?demo=1#contacts) | [![Revenue, lead conversion by source, deal outcomes and team performance](screenshots/reports.png)](https://clientflow-crm-nu.vercel.app/?demo=1#reports) |
+
+## Working in a private workspace
+
+Create a workspace to try editing records. A useful first exercise is to qualify a lead, convert it, move the resulting deal to **Closed Won** and check how the revenue figure changes.
+
+| Workflow | What the team can do |
+| --- | --- |
+| Customer management | Link contacts to companies, add notes, search across records and update contact statuses in bulk. |
+| Sales | Assign leads, convert qualified leads, reorder stages and move deals by dragging a card or using its stage menu. |
+| Follow-ups | Assign tasks, filter personal or team workloads, flag overdue work and review activity history. |
+| Reporting | Compare 30, 90 and 365-day periods, review results by owner and export team performance or a filtered page of records to CSV. |
+| Administration | Invite teammates with expiring links, manage Admin, Member and Viewer roles, and suspend access. |
+
+## Engineering decisions
+
+- **Tenant isolation.** The [API handlers](src/server/api.ts) check active membership inside each workspace transaction. Composite foreign keys in the [Prisma schema](prisma/schema.prisma) prevent cross-organization record links.
+- **Lead conversion.** A [single transaction](src/server/records.ts) links the company and contact, creates the opportunity and records the conversion. A conditional update prevents duplicate conversions.
+- **Dashboard performance.** The [report query](src/server/reports.ts) combines 17 database calls into one parameterized PostgreSQL statement. The widgets share a consistent snapshot, and the database sums monetary values as decimals. The deployed functions and database run in Singapore.
+- **Public access.** The [demo migration](prisma/migrations/003_public_demo/migration.sql) creates a dedicated fictional workspace. The public API fixes the workspace on the server, allows selected reads and rejects writes.
+
+| Layer | Technology |
+| --- | --- |
+| Interface | Next.js App Router, React, TypeScript, Tailwind CSS, SWR, Recharts, Lucide |
+| Server | Next.js REST route handlers, Auth.js credentials, bcrypt, Zod |
+| Data and hosting | PostgreSQL, Prisma, Neon, Vercel |
+| Verification | Vitest, Playwright, ESLint, TypeScript |
+
+## Run locally
+
+Use Node.js 24, npm 11, Docker Compose v2, Bash and OpenSSL. Run the following on a fresh checkout. The setup creates a private local environment file and starts PostgreSQL 17 on port 5432.
 
 ```bash
-DATABASE_URL="$DIRECT_URL" npx prisma migrate deploy && npm run build
-```
-
-Register a new account on the live site. Use fictional data for a public demonstration. For a separate migration job and stricter credential isolation, see [managed deployment](#vercel-and-managed-postgresql).
-
-## Local setup
-
-Use Node 24, npm 11, Docker Compose v2 and OpenSSL. From the repository root, run these commands in Bash on a fresh checkout. They generate local secrets and start a persistent PostgreSQL 17 container on loopback. Keep existing environment files when upgrading.
-
-```bash
+git clone https://github.com/Muhammad-SE-Eng/clientflow-crm.git
+cd clientflow-crm
 npm ci
 npx prisma generate
+
 umask 077
 dbpass=$(openssl rand -hex 20)
 cat > .env <<ENV
@@ -34,20 +68,20 @@ NEXTAUTH_URL=http://localhost:3000
 NEXTAUTH_SECRET=$(openssl rand -hex 32)
 DEMO_PASSWORD=$(openssl rand -hex 16)
 ENV
-docker compose up -d --wait
+
+docker compose up -d db
 until docker compose exec -T db pg_isready -h 127.0.0.1 -U postgres; do sleep 1; done
 npm run db:migrate
-npm run db:seed
 npm run dev
 ```
 
-Open http://localhost:3000 using that exact origin. Register for a blank workspace, or use **reviewer@northstar.example** and the locally generated DEMO_PASSWORD in .env. The seed creates Northstar Studio once. Running it again preserves edits and the original password. It requires the local clientflow database. Never provision that account on a public service.
+Open [localhost:3000](http://localhost:3000) and choose **Try Live Demo** or register a new account. The migrations include the read-only demo. For a separate editable local dataset, run `npm run db:seed` and sign in as `reviewer@northstar.example` with the generated `DEMO_PASSWORD`. Repeating the seed preserves existing edits.
 
-Try qualifying a lead, converting it, moving the resulting deal to Closed Won, then checking Overview. Invite a colleague from Settings by privately sharing the generated single-use link. New users register with the invited email. Existing users sign in through that link and accept. Links expire in 48 hours. Generating another for the same address replaces the previous link.
+Keep `.env` private. See [.env.example](.env.example) for the variable names.
 
-## Tests and local production build
+## Tests and production build
 
-Create the disposable database once. Run the remaining checks after each change. Use a separate terminal or stop the dev server before building.
+Create the local test database once. The [test configuration](tests/database.ts) requires a loopback PostgreSQL URL ending in `/clientflow_test`. Use a disposable local database and keep production credentials out of the test environment.
 
 ```bash
 docker compose exec -T db createdb -U postgres clientflow_test
@@ -57,27 +91,26 @@ set +a
 DATABASE_URL="$TEST_DATABASE_URL" npm run db:migrate
 npm run lint
 npm run typecheck
-npm run test
+npm test
 npm run build
 npx playwright install chromium
 npm run test:e2e
-npm run start
 ```
 
-Tests require a loopback PostgreSQL URL ending in /clientflow_test without query options. Never point it at a production tunnel. Vitest uses unique tenants. Playwright starts the built app on port 3187 with a fresh secret. Set CHROMIUM_PATH to a system Chromium executable to skip the browser download. Test data persists in the isolated database. Repeated quick runs can hit the same 10-minute signup throttle. The GitHub Actions workflow uses a fresh service per job.
+Vitest covers [tenant boundaries and sales logic](tests/data.test.ts) and [role permissions](tests/permissions.test.ts). Playwright starts the built app on port 3187 to exercise [sales workflows and separate browser sessions](tests/crm.spec.ts) and [guest access](tests/demo.spec.ts). Run `npm run start` to serve the production build locally.
 
-Use `npx prisma migrate dev --name change_name` only against a development database when authoring migrations. Review SQL and commit migrations. Apply reviewed changes with `npm run db:migrate`. No reset is needed.
+## Deploy to Vercel with Neon
 
-## Vercel and managed PostgreSQL
+1. Import the repository using the Next.js preset, Node.js 24 and `npm ci`. Use a separate Neon database for each environment.
+2. Set `DATABASE_URL` to Neon's pooled connection URL. Set `NEXTAUTH_URL` to the exact HTTPS origin and generate an independent `NEXTAUTH_SECRET` with `openssl rand -hex 32`.
+3. For the portfolio deployment, set `DIRECT_URL` to the direct database connection and use the build command below. It applies pending migrations before compiling the app.
 
-1. Provision a separate PostgreSQL database per environment with TLS, backups and a restore plan. Choose a region close to the Node functions. Use a least-privilege runtime role and a separate migration role. Size the connection pool for the provider's limits.
-2. Import this directory as a Next.js project. Use Node 24, `npm ci` and `npm run build`. Configure DATABASE_URL with the provider's Prisma-compatible pooled connection string. Set NEXTAUTH_URL to the canonical HTTPS origin and NEXTAUTH_SECRET to an independent random 32-byte or longer secret. Credentials are the only provider. No OAuth registration is needed.
-3. In a trusted release job set DATABASE_URL to the direct migration connection and run `npm run db:migrate` once before promoting the app. Keep the direct URL out of the client and preview environments. Do not seed, pass demo secrets, or supply test credentials to production.
-4. Use separate preview origins and data. Ensure proxy headers overwrite client-supplied X-Real-IP, require HTTPS, restrict request sizes, redact invitation URLs in logs, and configure registration abuse controls. Verify secure cookies, sign-in, role changes, CSP, exports and tenant isolation in staging. Monitor errors, rate limits, pool pressure and backup restores before real use.
+```bash
+DATABASE_URL="$DIRECT_URL" npx prisma migrate deploy && npm run build
+```
 
-## Scope and limits
+The [Vercel configuration](vercel.json) selects Singapore. Choose a function region near your database if hosting elsewhere. Keep production secrets out of preview deployments. For a separate release process, run migrations in a trusted job with a dedicated migration role and use `npm run build` on Vercel.
 
-- One configurable sales pipeline per workspace. Stage outcomes are fixed. Change a deal's stage to win, lose or reopen it. Reporting currency locks while leads or deals exist. Values support two fractional digits.
-- All active team members see the workspace's CRM data. Assignment is responsibility, not a separate visibility rule. Suspension preserves attribution. Owner transfers, automatic invitation emails, email verification, password recovery and MFA are outside this build.
-- CSV record exports cover the filtered page. The team CSV covers the selected period. Details show the latest 50 notes, events and records per related type. The board pages 100 cards at a time with totals across all pages. The source chart shows the top six with all groups listed below.
-- Activity can include record names. Establish a retention policy before processing personal data. Browser checks cover Chromium. Independent accessibility, load, security and production operations reviews are outstanding.
+## Current scope
+
+Each workspace has one configurable pipeline and one reporting currency. Active members can see the workspace's CRM records. Assignment determines responsibility. Invitations use privately shared links that expire after 48 hours. Automated invitation emails, password recovery and MFA are outside the current release.
