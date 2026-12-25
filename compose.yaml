@@ -1,0 +1,10 @@
+services:
+  db:
+    image: postgres:17
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set in .env}
+      POSTGRES_DB: clientflow
+    ports: ["127.0.0.1:5432:5432"]
+    volumes: ["crm:/var/lib/postgresql/data"]
+volumes:
+  crm:
