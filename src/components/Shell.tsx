@@ -1,4 +1,5 @@
 "use client";
+import Link from "next/link";
 import { useState, useEffect, useSyncExternalStore } from "react";
 import useSWR, { mutate } from "swr";
 import { signOut } from "next-auth/react";
@@ -111,9 +112,11 @@ function SearchBox({ base, close }: { base: string; close: () => void }) {
 }
 export default function Shell({
   user,
+  demo = false,
   token,
   workspace,
 }: {
+  demo?: boolean;
   user: Profile;
   token?: string;
   workspace?: string;
@@ -124,8 +127,11 @@ export default function Shell({
     () => "",
   );
   const [route, segment] = hash.split("/");
-  const id = segment && /^[a-z0-9]+$/.test(segment) ? segment : undefined;
-  const page = pages.includes(route as Page) ? (route as Page) : "overview";
+  const id = segment && /^[a-z0-9-]+$/.test(segment) ? segment : undefined;
+  const page =
+    (!demo || route !== "settings") && pages.includes(route as Page)
+      ? (route as Page)
+      : "overview";
   const [org, setOrg] = useState(
     user.memberships.find((x) => x.orgId === workspace)?.orgId ||
       user.memberships[0]?.orgId ||
@@ -137,7 +143,7 @@ export default function Shell({
     [error, fail] = useState(""),
     [drawer, toggle] = useState(false),
     [collapsed, fold] = useState(false);
-  const base = "/api/organizations/" + org;
+  const base = demo ? "/api/demo/public" : "/api/organizations/" + org;
   const { data: meta, error: problem } = useSWR<Meta>(
     org ? base + "/meta" : null,
     api,
@@ -184,6 +190,7 @@ export default function Shell({
     body?: unknown,
     after?: (data: Row) => void,
   ) {
+    if (demo) return;
     wait(true);
     fail("");
     try {
@@ -193,7 +200,7 @@ export default function Shell({
         body,
       );
       await mutate((k) => typeof k === "string" && k.startsWith(base + "/"));
-      close();
+      if (menu || editor) close();
       after?.(data);
     } catch (e) {
       fail((e as Error).message);
@@ -254,7 +261,7 @@ export default function Shell({
     base,
     meta,
     edit: (k, row) => {
-      close();
+      if (menu || editor) close();
       edit({ k, row });
     },
     busy,
@@ -290,26 +297,34 @@ export default function Shell({
       )}
       <aside>
         <Brand />
-        <button className="org" onClick={() => open("workspaces")}>
-          <span className="orgmark">{meta.org.name[0]}</span>
-          <span className="truncate">{meta.org.name}</span>
-          <ChevronsUpDown size={15} className="ml-auto shrink-0" />
-        </button>
+        {demo ? (
+          <div className="org row">
+            <span className="orgmark">N</span>Northstar Studio
+          </div>
+        ) : (
+          <button className="org" onClick={() => open("workspaces")}>
+            <span className="orgmark">{meta.org.name[0]}</span>
+            <span className="truncate">{meta.org.name}</span>
+            <ChevronsUpDown size={15} className="ml-auto shrink-0" />
+          </button>
+        )}
         <nav>
-          {pages.map((p) => {
-            const Icon = icons[p];
-            return (
-              <a
-                key={p}
-                href={"#" + p}
-                onClick={() => toggle(false)}
-                aria-current={p === page ? "page" : undefined}
-              >
-                <Icon size={18} />
-                {caption(p)}
-              </a>
-            );
-          })}
+          {pages
+            .filter((p) => !demo || p !== "settings")
+            .map((p) => {
+              const Icon = icons[p];
+              return (
+                <a
+                  key={p}
+                  href={"#" + p}
+                  onClick={() => toggle(false)}
+                  aria-current={p === page ? "page" : undefined}
+                >
+                  <Icon size={18} />
+                  {caption(p)}
+                </a>
+              );
+            })}
         </nav>
         <div className="identity row">
           <Avatar name={user.name} />
@@ -318,13 +333,19 @@ export default function Shell({
             <br />
             <small>{meta.me.role}</small>
           </div>
-          <button
-            className="plain"
-            aria-label="Sign out"
-            onClick={() => signOut({ callbackUrl: "/" })}
-          >
-            <LogOut size={17} />
-          </button>
+          {demo ? (
+            <Link href="/" aria-label="Leave demo">
+              <LogOut size={17} />
+            </Link>
+          ) : (
+            <button
+              className="plain"
+              aria-label="Sign out"
+              onClick={() => signOut({ callbackUrl: "/" })}
+            >
+              <LogOut size={17} />
+            </button>
+          )}
         </div>
       </aside>
       <div className="workspace" inert={drawer}>
@@ -373,16 +394,30 @@ export default function Shell({
             <Bell size={20} />
             {!!meta.reminders && <i />}
           </a>
-          <button
-            className="plain"
-            onClick={() => open("account")}
-            aria-label="Account"
-          >
-            <Avatar name={user.name} />
-            <ChevronDown className="desktop" size={14} />
-          </button>
+          {demo ? (
+            <Link href="/" className="btn">
+              Exit demo
+            </Link>
+          ) : (
+            <button
+              className="plain"
+              onClick={() => open("account")}
+              aria-label="Account"
+            >
+              <Avatar name={user.name} />
+              <ChevronDown className="desktop" size={14} />
+            </button>
+          )}
         </header>
         <main key={org + hash}>
+          {demo && (
+            <div
+              className="mb-4 rounded-md bg-blue-50 px-3 py-2 text-sm text-blue-900"
+              role="status"
+            >
+              <strong>Read-only demo</strong> · Fictional data as of {meta.date}
+            </div>
+          )}
           {!menu && !editor && message}
           {kind ? (
             id && id !== "mine" ? (

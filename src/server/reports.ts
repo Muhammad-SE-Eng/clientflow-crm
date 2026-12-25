@@ -3,11 +3,16 @@ import { activityFeed, type Query, today } from "./records";
 import { csv } from "@/lib/records";
 export const rate = (n: number, total: number) =>
   total ? Math.round((n / total) * 1000) / 10 : 0;
-export async function report(tx: Tx, orgId: string, p: Query) {
+export async function report(
+  tx: Tx,
+  orgId: string,
+  p: Query,
+  snapshot?: string,
+) {
   const { timezone } = await tx.organization.findUniqueOrThrow({
     where: { id: orgId },
   });
-  const date = today(timezone);
+  const date = snapshot ?? today(timezone);
   const [start] = await tx.$queryRaw<
     { since: Date }[]
   >`SELECT ((${date}::date - ${p.days - 1}::int)::timestamp AT TIME ZONE ${timezone}) AT TIME ZONE 'UTC' AS since`;

@@ -1,4 +1,5 @@
 "use client";
+import Link from "next/link";
 import { useState } from "react";
 import { signIn } from "next-auth/react";
 import { ArrowRight, Eye, EyeOff, LockKeyhole, Mail } from "lucide-react";
@@ -115,6 +116,11 @@ export default function Login({ token }: { token?: string }) {
               <ArrowRight size={17} />
             </button>
           </form>
+          {!token && !register && (
+            <Link className="btn w-full mt-3" href="/?demo=1">
+              Try Live Demo <ArrowRight size={17} />
+            </Link>
+          )}
           <div className="text-center mt-6 muted">
             {register ? "Already have an account?" : "New to ClientFlow?"}{" "}
             <button

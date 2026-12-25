@@ -45,6 +45,7 @@ export async function list(
   k: Kind,
   p: Query,
   take = 15,
+  snapshot?: string,
 ) {
   const model = table(tx, k);
   const keys = fields[k].filter((f) =>
@@ -74,7 +75,9 @@ export async function list(
       where: { id: orgId },
     });
     where.due = {
-      [p.status === "Upcoming" ? "gte" : "lt"]: new Date(today(org.timezone)),
+      [p.status === "Upcoming" ? "gte" : "lt"]: new Date(
+        snapshot ?? today(org.timezone),
+      ),
     };
     where.status = { not: "Completed" };
   } else if (p.status) {

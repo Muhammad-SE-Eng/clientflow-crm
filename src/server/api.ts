@@ -24,11 +24,150 @@ import {
   today,
 } from "./records";
 import { report } from "./reports";
+async function readWorkspace(
+  tx: Tx,
+  m: Awaited<ReturnType<typeof membership>>,
+  kind: string,
+  id: string | undefined,
+  p: ReturnType<typeof query.parse>,
+  snapshot?: string,
+) {
+  const orgId = m.orgId;
+  switch (kind) {
+    case "meta": {
+      const org = await tx.organization.findUniqueOrThrow({
+        where: { id: orgId },
+      });
+      const manage = can(m.role, "manage");
+      return {
+        org,
+        date: snapshot ?? today(org.timezone),
+        me: m,
+        members: await tx.membership.findMany({
+          where: { orgId },
+          select: {
+            id: true,
+            role: true,
+            active: true,
+            user: { select: { name: true, email: manage } },
+          },
+        }),
+        stages: await tx.stage.findMany({
+          where: { orgId },
+          orderBy: { position: "asc" },
+        }),
+        invitations: manage
+          ? await tx.invitation.findMany({
+              where: { orgId },
+              select: { id: true, email: true, role: true, expires: true },
+            })
+          : [],
+        reminders: await tx.task.count({
+          where: {
+            orgId,
+            ownerId: m.id,
+            status: { not: "Completed" },
+            due: { lte: new Date(snapshot ?? today(org.timezone)) },
+          },
+        }),
+      };
+    }
+    case "reports":
+      return report(tx, orgId, p, snapshot);
+    case "activity":
+    case "audit": {
+      const args = {
+        where: { orgId },
+        include: actor,
+        orderBy: { createdAt: "desc" as const },
+        take: 25,
+        skip: (p.page - 1) * 25,
+      };
+      if (kind === "audit") {
+        requireAccess(can(m.role, "manage"));
+        return tx.auditLog.findMany(args);
+      }
+      return activityFeed(tx, orgId, args.take, args.skip);
+    }
+    case "search": {
+      requireAccess(p.q && !p.format, 400, "Enter a search term");
+      return Object.fromEntries(
+        await Promise.all(
+          kinds
+            .slice(0, 4)
+            .map(async (k) => [
+              k,
+              await list(tx, orgId, k, { ...p, page: 1, sort: "createdAt" }, 5),
+            ]),
+        ),
+      );
+    }
+    case "pipeline": {
+      const stages = await tx.stage.findMany({
+        where: { orgId },
+        orderBy: { position: "asc" },
+      });
+      const totals = await tx.deal.groupBy({
+        by: ["stageId"],
+        where: { orgId },
+        _sum: { value: true },
+        _count: true,
+      });
+      const deals = await tx.deal.findMany({
+        where: { orgId, ...(p.status ? { stageId: p.status } : {}) },
+        include: { company: { select: { name: true } } },
+        orderBy: [{ updatedAt: "desc" }, { id: "asc" }],
+        take: 100,
+        skip: (p.page - 1) * 100,
+      });
+      return { stages, totals, deals };
+    }
+  }
+
+  const k = z.enum(kinds).parse(kind);
+  return id ? detail(tx, orgId, k, id) : list(tx, orgId, k, p, 15, snapshot);
+}
 async function route(req: Request, path: string[]) {
   const [root, orgId, kind, id, action] = path;
   requireAccess(path.length <= 5, 404, "Unknown route");
   const method = req.method;
   const read = method === "GET";
+  // The demo cannot select a tenant or reach the authenticated write handlers.
+  if (root === "demo") {
+    requireAccess(read, 403, "Read-only demo");
+    requireAccess(
+      orgId === "public" &&
+        path.length <= 4 &&
+        [
+          ...kinds,
+          "meta",
+          "search",
+          "pipeline",
+          "activity",
+          "reports",
+        ].includes(kind) &&
+        (!id || kinds.some((k) => k === kind)),
+      404,
+      "Unknown demo route",
+    );
+    const p = query.parse(Object.fromEntries(new URL(req.url).searchParams));
+    await limit(
+      "public-demo:" + (req.headers.get("x-real-ip") || "local"),
+      600,
+    );
+    return db.$transaction(async (tx) => {
+      const m = await membership(tx, "northstar-guest", "northstar-public-v1");
+      requireAccess(m.role === "Viewer" && m.id === "northstar-viewer");
+      return readWorkspace(
+        tx,
+        m,
+        kind,
+        id,
+        p,
+        m.createdAt.toISOString().slice(0, 10),
+      );
+    });
+  }
   let body: unknown = {};
   if (!read) {
     requireAccess(req.headers.get("origin") === origin());
@@ -121,104 +260,7 @@ async function route(req: Request, path: string[]) {
   const p = query.parse(Object.fromEntries(new URL(req.url).searchParams));
   return atomic(async (tx) => {
     const m = await membership(tx, user.id, orgId);
-    if (read) {
-      switch (kind) {
-        case "meta": {
-          const org = await tx.organization.findUniqueOrThrow({
-            where: { id: orgId },
-          });
-          const manage = can(m.role, "manage");
-          return {
-            org,
-            date: today(org.timezone),
-            me: m,
-            members: await tx.membership.findMany({
-              where: { orgId },
-              select: {
-                id: true,
-                role: true,
-                active: true,
-                user: { select: { name: true, email: manage } },
-              },
-            }),
-            stages: await tx.stage.findMany({
-              where: { orgId },
-              orderBy: { position: "asc" },
-            }),
-            invitations: manage
-              ? await tx.invitation.findMany({
-                  where: { orgId },
-                  select: { id: true, email: true, role: true, expires: true },
-                })
-              : [],
-            reminders: await tx.task.count({
-              where: {
-                orgId,
-                ownerId: m.id,
-                status: { not: "Completed" },
-                due: { lte: new Date(today(org.timezone)) },
-              },
-            }),
-          };
-        }
-        case "reports":
-          return report(tx, orgId, p);
-        case "activity":
-        case "audit": {
-          const args = {
-            where: { orgId },
-            include: actor,
-            orderBy: { createdAt: "desc" as const },
-            take: 25,
-            skip: (p.page - 1) * 25,
-          };
-          if (kind === "audit") {
-            requireAccess(can(m.role, "manage"));
-            return tx.auditLog.findMany(args);
-          }
-          return activityFeed(tx, orgId, args.take, args.skip);
-        }
-        case "search": {
-          requireAccess(p.q && !p.format, 400, "Enter a search term");
-          return Object.fromEntries(
-            await Promise.all(
-              kinds
-                .slice(0, 4)
-                .map(async (k) => [
-                  k,
-                  await list(
-                    tx,
-                    orgId,
-                    k,
-                    { ...p, page: 1, sort: "createdAt" },
-                    5,
-                  ),
-                ]),
-            ),
-          );
-        }
-        case "pipeline": {
-          const stages = await tx.stage.findMany({
-            where: { orgId },
-            orderBy: { position: "asc" },
-          });
-          const totals = await tx.deal.groupBy({
-            by: ["stageId"],
-            where: { orgId },
-            _sum: { value: true },
-            _count: true,
-          });
-          const deals = await tx.deal.findMany({
-            where: { orgId, ...(p.status ? { stageId: p.status } : {}) },
-            include: { company: { select: { name: true } } },
-            orderBy: [{ updatedAt: "desc" }, { id: "asc" }],
-            take: 100,
-            skip: (p.page - 1) * 100,
-          });
-          return { stages, totals, deals };
-        }
-      }
-    }
+    if (read) return readWorkspace(tx, m, kind, id, p);
     if (kind === "contacts" && id === "bulk" && method === "PATCH") {
       requireAccess(can(m.role, "write"));
       const { ids, status } = z
@@ -248,11 +290,7 @@ async function route(req: Request, path: string[]) {
     )
       return settings(tx, m, kind, id, method, body);
     const k = z.enum(kinds).parse(kind);
-    return read
-      ? id
-        ? detail(tx, orgId, k, id)
-        : list(tx, orgId, k, p)
-      : write(tx, m, k, id, action, method, body);
+    return write(tx, m, k, id, action, method, body);
   });
 }
 export async function handler(
