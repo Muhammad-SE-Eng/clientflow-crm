@@ -155,18 +155,25 @@ async function route(req: Request, path: string[]) {
       "public-demo:" + (req.headers.get("x-real-ip") || "local"),
       600,
     );
-    return db.$transaction(async (tx) => {
-      const m = await membership(tx, "northstar-guest", "northstar-public-v1");
-      requireAccess(m.role === "Viewer" && m.id === "northstar-viewer");
-      return readWorkspace(
-        tx,
-        m,
-        kind,
-        id,
-        p,
-        m.createdAt.toISOString().slice(0, 10),
-      );
-    });
+    return db.$transaction(
+      async (tx) => {
+        const m = await membership(
+          tx,
+          "northstar-guest",
+          "northstar-public-v1",
+        );
+        requireAccess(m.role === "Viewer" && m.id === "northstar-viewer");
+        return readWorkspace(
+          tx,
+          m,
+          kind,
+          id,
+          p,
+          m.createdAt.toISOString().slice(0, 10),
+        );
+      },
+      { timeout: 15000, maxWait: 5000 },
+    );
   }
   let body: unknown = {};
   if (!read) {
@@ -337,6 +344,18 @@ export async function handler(
               P2034: "Concurrent change. Refresh and retry.",
             } as Record<string, string>
           )[e.code],
+        );
+    }
+    if (error.status === 500) {
+      const code =
+        e instanceof Prisma.PrismaClientKnownRequestError
+          ? e.code
+          : "unexpected";
+      console.error("CRM request failed", { code, method: req.method });
+      if (["P2028", "P2024", "P1001", "P1002"].includes(code))
+        error = new Fault(
+          503,
+          "Database temporarily unavailable. Please retry.",
         );
     }
     return Response.json({ error: error.message }, { status: error.status });
